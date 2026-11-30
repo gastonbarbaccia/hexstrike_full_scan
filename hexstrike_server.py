@@ -9294,18 +9294,24 @@ def get_telemetry():
 def list_processes():
     """List all active processes"""
     try:
-        processes = ProcessManager.list_active_processes()
+        raw_processes = ProcessManager.list_active_processes()
+        processes = {}
 
-        # Add calculated fields for each process
-        for pid, info in processes.items():
-            runtime = time.time() - info["start_time"]
-            info["runtime_formatted"] = f"{runtime:.1f}s"
+        # Add calculated fields for each process, and strip non-JSON-serializable
+        # fields (the raw subprocess.Popen object under "process") which caused
+        # jsonify() to raise and get swallowed into a generic 500 error.
+        for pid, info in raw_processes.items():
+            safe_info = {k: v for k, v in info.items() if k != "process"}
+            runtime = time.time() - safe_info["start_time"]
+            safe_info["runtime_formatted"] = f"{runtime:.1f}s"
 
-            if info["progress"] > 0:
-                eta = (runtime / info["progress"]) * (1.0 - info["progress"])
-                info["eta_formatted"] = f"{eta:.1f}s"
+            if safe_info["progress"] > 0:
+                eta = (runtime / safe_info["progress"]) * (1.0 - safe_info["progress"])
+                safe_info["eta_formatted"] = f"{eta:.1f}s"
             else:
-                info["eta_formatted"] = "Unknown"
+                safe_info["eta_formatted"] = "Unknown"
+
+            processes[pid] = safe_info
 
         return jsonify({
             "success": True,
@@ -9320,9 +9326,10 @@ def list_processes():
 def get_process_status(pid):
     """Get status of a specific process"""
     try:
-        process_info = ProcessManager.get_process_status(pid)
+        raw_info = ProcessManager.get_process_status(pid)
 
-        if process_info:
+        if raw_info:
+            process_info = {k: v for k, v in raw_info.items() if k != "process"}
             # Add calculated fields
             runtime = time.time() - process_info["start_time"]
             process_info["runtime_formatted"] = f"{runtime:.1f}s"
