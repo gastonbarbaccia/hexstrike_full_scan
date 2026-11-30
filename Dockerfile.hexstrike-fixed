@@ -1,0 +1,47 @@
+# Dockerfile.hexstrike-fixed
+#
+# Overlay sobre gastonbarbaccia/hexstrikeia:latest que aplica los fixes
+# encontrados en sesión de práctica contra Juice Shop (2026-11-28):
+#
+#   1. dirsearch_scan roto (ModuleNotFoundError: defusedxml, requests_ntlm)
+#   2. list_active_processes / get_process_status rotos (500: el dict de
+#      proceso incluye el objeto subprocess.Popen, no serializable a JSON)
+#   3. arjun / x8 no instalados (gap de param discovery activo)
+#
+# Build:
+#   docker build -f Dockerfile.hexstrike-fixed -t hexstrikeia:fixed .
+#
+# Run (igual que el comando original del README, con el nombre de imagen
+# nuevo):
+#   docker run -d \
+#     --network host \
+#     --name hexstrike \
+#     --cap-add=NET_RAW \
+#     --cap-add=NET_ADMIN \
+#     -e BURP_API_URL=http://127.0.0.1:1337 \
+#     -e BURP_API_KEY=tu_api_key \
+#     hexstrikeia:fixed
+
+FROM gastonbarbaccia/hexstrikeia:latest
+
+# --- Fix 1: dependencias faltantes de dirsearch ---
+# El pip del sistema está "externally managed" (PEP 668, Kali), y el proxy
+# TLS-bypass del container (http_proxy/https_proxy=127.0.0.1:8118) rompe el
+# acceso a PyPI -- hay que saltearlo sólo para estos installs.
+RUN env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+    pip3 install -r /opt/dirsearch/requirements.txt \
+    --break-system-packages --ignore-installed
+
+# --- Fix 2: arjun y x8 (param discovery activo) ---
+RUN env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+    pip3 install arjun --break-system-packages
+RUN env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
+    cargo install x8
+
+# --- Fix 3: list_active_processes / get_process_status (500 error) ---
+# Parcheado vía script Python idempotente (si el patrón ya no matchea,
+# imprime un warning en vez de fallar el build -- útil si el upstream
+# cambia este código en una futura versión).
+COPY patch_process_endpoints.py /tmp/patch_process_endpoints.py
+RUN python3 /tmp/patch_process_endpoints.py /opt/hexstrike-ai/hexstrike_server.py \
+    && rm /tmp/patch_process_endpoints.py
